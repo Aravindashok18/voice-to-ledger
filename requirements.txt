@@ -1,0 +1,10 @@
+fastapi==0.128.8
+uvicorn[standard]==0.39.0
+pydantic==2.13.5
+sqlalchemy==2.0.54
+python-multipart==0.0.20
+faster-whisper==1.2.1
+pdfminer.six==20251107
+pytesseract==0.3.13
+pdf2image==1.17.0
+pillow==11.3.0
