@@ -4,6 +4,11 @@ A FastAPI service that turns a spoken expense note into a structured
 accounting entry, then reconciles it against an uploaded invoice before
 it's allowed to post.
 
+**[Live demo](https://aravindashok18.github.io/voice-to-ledger/)**: pick a sample
+invoice or use your own PDF. The page runs this repo's own Python files for
+amounts, GST and invoices in your browser. Speech-to-text and scanned invoices
+need the full service.
+
 ## Architecture
 
 ```
@@ -32,9 +37,10 @@ audio upload --> faster-whisper (beam search + VAD) --> transcript
   required field, is stored with `status=flagged` instead of being
   auto-approved.
 - **`app/gst.py`** — splits an amount into taxable value + GST for either an
-  inclusive or exclusive rate, and validates the rate against India's five
-  standard slabs (0/5/12/18/28%); anything else is treated as a data-entry
-  error, not a valid tax rate.
+  inclusive or exclusive rate, and validates the rate against India's main GST
+  slabs on the invoice date: 0/5/18/40% from 22 September 2025, 0/5/12/18/28%
+  before that. Anything else is treated as a data-entry error, not a valid tax
+  rate. With no date on the invoice, the current slabs apply.
 - **`app/invoice_parsing.py`** — `pdfminer.six` reads the text layer of a
   digital PDF directly; a PDF with (almost) no extractable text is assumed
   to be a scan and rasterized at 300 dpi via `pdf2image` for Tesseract OCR,
@@ -53,9 +59,9 @@ Here's exactly what was and wasn't actually run:
 
 ### Real, on this machine
 
-- **31 pytest cases** (`./venv/bin/python -m pytest -q` → `31 passed`), covering
-  GST splits at all four non-zero slabs (exclusive and inclusive), invalid-slab
-  rejection, lakh/crore amount parsing from both digit and fully spelled-out
+- **45 pytest cases** (`./venv/bin/python -m pytest -q` → `45 passed`), covering
+  GST splits (exclusive and inclusive), slabs before and after the September 2025
+  change, invoice dates, invalid-slab rejection, lakh/crore amount parsing from both digit and fully spelled-out
   word forms, category/vendor extraction, low-confidence-transcription
   flagging, reconciliation match/mismatch, the "must be reconciled before
   posting" rule, and a genuine end-to-end `pdfminer.six` extraction against a
@@ -83,11 +89,11 @@ Here's exactly what was and wasn't actually run:
 
 ### Not run on this machine (documented, not faked)
 
-- **Tesseract OCR and `pdf2image`/Poppler rasterization** — the code path is
-  implemented (`app/invoice_parsing.py`) and its failure mode is verified,
-  but scanned-invoice OCR itself has not been exercised end-to-end here,
-  since neither Tesseract nor Poppler is installed and this account has no
-  Homebrew/admin access to install them.
+- **Tesseract OCR and `pdf2image`/Poppler rasterization** — neither is installed
+  on this MacBook, so this was checked on Linux instead (December 2026, Tesseract
+  5.3.4, Poppler 24.02). Two image-only PDF invoices went through the API: the one
+  whose total matched was reconciled and posted, and the one with two digits
+  swapped was flagged and refused with a 409.
 - **Docker build** — Docker isn't installed on this machine, so the
   `Dockerfile` (Tesseract + Poppler + ffmpeg + pre-warmed model weights) has
   not been built or run here. It's written to the same spec as the working
@@ -108,8 +114,10 @@ Here's exactly what was and wasn't actually run:
 - **GST-rate extraction requires an explicit percentage in speech.** "including
   GST" with no number spoken correctly returns `gst_rate=None` rather than
   guessing a rate — see sample 1 above.
-- Standard GST slabs only (0/5/12/18/28%); the niche 0.25%/3% rates
-  (precious stones/gold) are treated as invalid.
+- Main GST slabs only. Niche rates, such as 0.25%/3% on precious stones and gold,
+  are treated as invalid.
+- The invoice date is read only when it has a label (`Invoice Date: 14-11-2026`)
+  and is day-first.
 
 ## Running it locally
 
@@ -128,7 +136,7 @@ installs both.
 ### Tests
 
 ```bash
-./venv/bin/python -m pytest -v            # 31 cases, pure logic + real pdfminer PDF
+./venv/bin/python -m pytest -v            # 45 cases, pure logic + real pdfminer PDF
 ./venv/bin/python scripts/verify_transcription.py   # real audio through real Whisper (~10s)
 ```
 
@@ -152,12 +160,12 @@ app/
   transcription.py      faster-whisper wrapper, confidence scoring
   amount_parser.py       Digit + Indian-numbering-system (lakh/crore) amount parsing
   extraction.py           Vendor/category/GST-mention extraction from transcript text
-  gst.py                  GST split + slab validation
+  gst.py                  GST split + slab validation by invoice date
   invoice_parsing.py      pdfminer.six (digital PDF) + Tesseract OCR (scans/images)
   reconciliation.py       Entry-vs-invoice comparison, flagging rules
   models.py / schemas.py / db.py   SQLAlchemy models, Pydantic schemas, session
   logging_middleware.py   Per-request logging
-tests/                    31 pytest cases + a real-PDF fixture builder (reportlab)
+tests/                    45 pytest cases + a real-PDF fixture builder (reportlab)
 scripts/
   verify_transcription.py  Real macOS `say` audio through real faster-whisper (manual, not in CI)
 deploy/

@@ -1,23 +1,37 @@
 """GST (Goods & Services Tax) split and slab validation.
 
-India's standard GST slabs are 0%, 5%, 12%, 18% and 28%. A couple of
-niche slabs exist (0.25% on rough precious stones, 3% on gold) but they
-don't apply to the general small-business expense entries this service
-handles, so they're deliberately excluded — a rate outside the standard
-five is treated as a data-entry error and flagged for review rather than
-silently accepted.
-"""
-from dataclasses import dataclass
+India's GST slabs changed on 22 September 2025. The main slabs went from
+0 / 5 / 12 / 18 / 28% to 0 / 5 / 18 / 40%, so a rate has to be checked
+against the slabs that applied on the invoice date: 12% is correct on a
+June 2025 invoice and a mistake on a June 2026 one.
 
-VALID_GST_SLABS = (0, 5, 12, 18, 28)
+Niche rates (0.25% on rough precious stones, 3% on gold) don't apply to the
+general small-business expense entries this service handles, so they're
+deliberately excluded: a rate outside the main slabs is treated as a
+data-entry error and flagged for review rather than silently accepted.
+"""
+import datetime
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+NEW_SLABS_FROM = datetime.date(2025, 9, 22)
+OLD_GST_SLABS = (0, 5, 12, 18, 28)
+VALID_GST_SLABS = (0, 5, 18, 40)
 
 
 class InvalidGstSlabError(ValueError):
     pass
 
 
-def is_valid_slab(rate: float) -> bool:
-    return rate in VALID_GST_SLABS
+def slabs_on(date: Optional[datetime.date] = None) -> Tuple[int, ...]:
+    """The slabs in force on `date`. No date means today's slabs."""
+    if date is not None and date < NEW_SLABS_FROM:
+        return OLD_GST_SLABS
+    return VALID_GST_SLABS
+
+
+def is_valid_slab(rate: float, date: Optional[datetime.date] = None) -> bool:
+    return rate in slabs_on(date)
 
 
 @dataclass(frozen=True)
