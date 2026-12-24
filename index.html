@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice-to-Ledger: check an expense against its invoice</title>
+<meta name="description" content="Turns an expense note into a ledger entry and lets it be posted only when the invoice agrees. Built by Aravind Ashok with Python and FastAPI.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23174032'/%3E%3Cpath d='M8 17l5 6L25 8' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+/* An account book: green cloth cover, ruled ledger page, white invoice.
+   The one loud thing is the auditor's pencil mark on the figure that was compared. */
+@font-face{font-family:Besley;src:url(fonts/besley-latin-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:Besley;src:url(fonts/besley-latin-ext-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+20A0-20C0}
+@font-face{font-family:"Public Sans";src:url(fonts/public-sans-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Public Sans";src:url(fonts/public-sans-latin-ext-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+20A0-20C0}
+:root{--cloth:#174032;--cloth-2:#0f2f24;--leaf:#eaf3e6;--rule:#a5c6a4;--margin:#d98a84;--ink:#14213d;--soft:#4a5670;--green:#157a3a;--red:#c4232b;--on:#fff;--on-soft:#cfe2d6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cloth);color:var(--on);font:1rem/1.5 "Public Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.wrap{max-width:68rem;margin:0 auto;padding:1.5rem clamp(1rem,4vw,2.5rem) 3rem}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid #ffd35c;outline-offset:3px;border-radius:2px}
+.top{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;font-weight:600}
+h1{font:600 clamp(2rem,5.2vw,3.5rem)/1.08 Besley,Georgia,serif;letter-spacing:-.01em;margin:2rem 0 .75rem;max-width:18ch;text-wrap:balance}
+.lede{max-width:58ch;margin:0;color:var(--on-soft);font-size:1.125rem}
+fieldset{border:0;padding:0;margin:2rem 0 0;display:flex;flex-wrap:wrap;gap:.5rem}
+legend{padding:0;margin-bottom:.6rem;font-weight:600}
+.pick{position:relative;display:inline-flex}
+.pick input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.pick span{display:block;padding:.6rem .95rem;border:1.5px solid var(--on-soft);border-radius:3px;font-weight:600}
+.pick input:hover+span{background:var(--cloth-2)}
+.pick input:checked+span{background:var(--on);color:var(--cloth);border-color:var(--on)}
+.pick input:focus-visible+span{outline:3px solid #ffd35c;outline-offset:3px}
+.pick input:disabled{cursor:not-allowed}.pick input:disabled+span{opacity:.55}
+.pick.file span{border-style:dashed}
+.verdict{margin:1.75rem 0 1.5rem;padding-top:1.25rem;border-top:1px solid #4d7866;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem 2rem;align-items:center;min-height:7.5rem}
+.verdict p{margin:0}
+#say{font:600 clamp(1.3rem,2.7vw,1.75rem)/1.25 Besley,Georgia,serif;text-wrap:pretty}
+#why{color:var(--on-soft);margin-top:.4rem;max-width:62ch}
+button{font:600 1rem/1.2 "Public Sans",system-ui,sans-serif;padding:.8rem 1.2rem;border-radius:3px;border:0;cursor:pointer;background:var(--on);color:var(--cloth)}
+button:hover{background:var(--leaf)}
+button:disabled{cursor:not-allowed;opacity:.55}
+.papers{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(1rem,2.5vw,2rem);align-items:start}
+.leaf{background:var(--leaf);color:var(--ink);padding:1.4rem clamp(1rem,2.4vw,1.75rem) 1.6rem}
+h2{font:600 1.25rem/1.3 Besley,Georgia,serif;margin:0 0 .9rem}
+label{display:block;font-weight:600;margin-bottom:.35rem}
+textarea{width:100%;font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--soft);border-radius:3px;padding:.6rem .7rem;resize:vertical;min-height:5.2rem}
+.leaf button{background:var(--cloth);color:#fff;margin-top:.6rem;padding:.65rem 1rem}
+.leaf button:hover{background:var(--cloth-2)}
+table{width:100%;border-collapse:collapse;margin-top:1.4rem}
+th,td{padding:.55rem 0;border-bottom:1px solid var(--rule);text-align:left;font-weight:400;vertical-align:top}
+td{text-align:right;padding-left:1rem;border-left:3px double var(--margin);font-weight:600;overflow-wrap:anywhere}
+tr.sum th,tr.sum td{border-bottom:4px double var(--ink);font-weight:700;font-size:1.2rem;padding:.7rem 0 .5rem}
+tr.sum td{padding-left:1rem}
+td.none{font-weight:400;color:var(--soft)}
+figure{margin:0;background:#fff;color:var(--ink)}
+.sheet{position:relative}
+.sheet img{display:block;width:100%;height:auto;aspect-ratio:420/470}
+.sheet svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.sheet path{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:0}
+.tick{stroke:var(--green)}.circle{stroke:var(--red)}
+.draw path{animation:draw .5s ease-out .1s both}
+@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.read{margin:0;padding:1.4rem clamp(1rem,2.4vw,1.75rem);font:.95rem/1.7 "Public Sans",system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;max-height:34rem;overflow:auto}
+.read mark{background:none;color:inherit;font-weight:700;border-bottom:3px solid var(--green)}
+.read mark.bad{border-color:var(--red)}
+figcaption{padding:.75rem clamp(1rem,2.4vw,1.75rem) 1rem;border-top:1px solid #d9dee6;color:var(--soft);font-size:.95rem}
+.about{margin-top:2.25rem;max-width:66ch;color:var(--on-soft)}
+.about p{margin:0 0 .75rem}
+[hidden]{display:none!important}
+@media (max-width:46rem){.verdict,.papers{grid-template-columns:minmax(0,1fr)}.verdict button{justify-self:start;margin-top:.4rem}}
+@media (prefers-reduced-motion:reduce){.draw path{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="top"><span>Voice-to-Ledger, by Aravind Ashok</span><a href="https://github.com/Aravindashok18/voice-to-ledger">Code and tests on GitHub</a></div>
+  <h1>Does this expense match its invoice?</h1>
+  <p class="lede">An expense note becomes a ledger entry. The entry can be posted only when the invoice agrees with it.</p>
+</header>
+<main>
+  <fieldset id="picks"><legend>Choose an invoice</legend></fieldset>
+  <section class="verdict" aria-label="Result">
+    <div aria-live="polite"><p id="say"></p><p id="why"></p></div>
+    <button id="post" type="button">Post to ledger</button>
+  </section>
+  <div class="papers">
+    <section class="leaf" aria-labelledby="h-entry">
+      <h2 id="h-entry">Ledger entry</h2>
+      <label for="note">Expense note, written the way you would say it</label>
+      <textarea id="note" rows="3" spellcheck="false"></textarea>
+      <button id="again" type="button" disabled>Check again</button>
+      <table><tbody id="rows"></tbody></table>
+    </section>
+    <figure aria-labelledby="h-inv">
+      <div class="sheet" id="sheet"><img id="pic" width="420" height="470" alt=""><svg viewBox="0 0 420 470" aria-hidden="true" id="marks"></svg></div>
+      <pre class="read" id="read" hidden></pre>
+      <figcaption id="h-inv"></figcaption>
+    </figure>
+  </div>
+</main>
+<footer class="about">
+  <p id="ready" role="status"></p>
+  <p>This page runs the project's own Python files for reading amounts, GST and invoices. A PDF you choose stays in your browser and isn't uploaded. The sample vendors and amounts are made up.</p>
+  <p>Recording a spoken note and reading scanned invoices need the full service, so they aren't on this page.</p>
+</footer>
+</div>
+<script id="samples" type="application/json">[{"id":"match","label":"Totals match","note":"Paid 11,800 rupees to Kaveri Packaging for raw materials including GST at 18 percent","mark":{"kind":"tick","x":176.9,"y":281,"w":24,"h":22},"alt":"Invoice KP-2217 from Kaveri Packaging, dated 14-11-2026. Taxable value 10,000.00, GST 18% 1,800.00, grand total 11,800.00 rupees.","result":{"entry":{"amount":11800.0,"vendor":"Kaveri Packaging","category":"Raw Materials","gst_rate":18.0,"gst_inclusive":true,"taxable_value":10000.0,"gst_amount":1800.0,"total":11800.0,"status":"reconciled","flag_reason":null,"invoice_total":11800.0,"invoice_gst_rate":18.0},"invoice_date":"2026-11-14"}},{"id":"swapped","label":"Two digits swapped","note":"Paid 45,360 rupees to Sundar Freight for shipping including GST at 18 percent","mark":{"kind":"circle","x":299.1,"y":283,"w":93.9,"h":24},"alt":"Invoice SF-0871 from Sundar Freight, dated 02-12-2026. Taxable value 36,915.25, GST 18% 6,644.75, grand total 43,560.00 rupees.","result":{"entry":{"amount":45360.0,"vendor":"Sundar Freight","category":"Logistics & Freight","gst_rate":18.0,"gst_inclusive":true,"taxable_value":38440.68,"gst_amount":6919.32,"total":45360.0,"status":"flagged","flag_reason":"amount_mismatch: entry=45360.0 invoice=43560.0","invoice_total":43560.0,"invoice_gst_rate":18.0},"invoice_date":"2026-12-02"}},{"id":"new12","label":"12% GST on a 2026 invoice","note":"Paid 5,600 rupees to Malar Stationers for stationery including GST at 12 percent","mark":{"kind":"circle","x":280.9,"y":256,"w":49.5,"h":18},"alt":"Invoice MS-1406 from Malar Stationers, dated 06-06-2026. Taxable value 5,000.00, GST 12% 600.00, grand total 5,600.00 rupees.","result":{"entry":{"amount":5600.0,"vendor":"Malar Stationers","category":"Office Supplies","gst_rate":12.0,"gst_inclusive":true,"taxable_value":5000.0,"gst_amount":600.0,"total":5600.0,"status":"flagged","flag_reason":"invalid_gst_slab: 12.0% is not one of (0, 5, 18, 40)","invoice_total":5600.0,"invoice_gst_rate":12.0},"invoice_date":"2026-06-06"}},{"id":"old12","label":"12% GST on a 2025 invoice","note":"Paid 5,600 rupees to Malar Stationers for stationery including GST at 12 percent","mark":{"kind":"tick","x":184.7,"y":281,"w":24,"h":22},"alt":"Invoice MS-0932 from Malar Stationers, dated 06-06-2025. Taxable value 5,000.00, GST 12% 600.00, grand total 5,600.00 rupees.","result":{"entry":{"amount":5600.0,"vendor":"Malar Stationers","category":"Office Supplies","gst_rate":12.0,"gst_inclusive":true,"taxable_value":5000.0,"gst_amount":600.0,"total":5600.0,"status":"reconciled","flag_reason":null,"invoice_total":5600.0,"invoice_gst_rate":12.0},"invoice_date":"2025-06-06"}}]</script>
+<script>
+const $=id=>document.getElementById(id),S=JSON.parse($("samples").textContent);
+const inr=v=>v==null?null:"₹"+Number(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const day=d=>d?new Date(d+"T00:00:00").toLocaleDateString("en-IN",{day:"numeric",month:"long",year:"numeric"}):null;
+let cur=S[0],pdf=null,last=null,py=null,run=0;
+
+const picks=$("picks");
+S.forEach((s,i)=>{const l=document.createElement("label");l.className="pick";l.innerHTML=`<input type="radio" name="inv" value="${s.id}"${i?"":" checked"}><span></span>`;l.lastChild.textContent=s.label;picks.append(l);l.firstChild.addEventListener("change",()=>pick(s))});
+{const l=document.createElement("label");l.className="pick file";l.innerHTML='<input type="file" accept="application/pdf,.pdf" disabled id="file"><span>Use your own PDF</span>';picks.append(l)}
+
+function explain(r){
+  const e=r.entry,f=e.flag_reason||"";
+  if(r.error==="scan")return["This PDF is a scan.","Reading scans needs the full service. Choose a PDF whose text you can select."];
+  if(r.error==="unreadable")return["This file couldn't be read.","It may be locked or damaged. Choose another PDF."];
+  if(r.error==="no_amount")return["Blocked. The note has no amount.","Add what was paid, for example: Paid 2,500 rupees to Kaveri Packaging for raw materials."];
+  if(f.startsWith("amount_mismatch")){const d=Math.abs(e.total-e.invoice_total);return[`Blocked. The entry says ${inr(e.total)} but the invoice says ${inr(e.invoice_total)}.`,`They differ by ${inr(d)}. Someone has to check it before it can be posted.`]}
+  if(f.startsWith("invalid_gst"))return[r.invoice_date?`Blocked. ${e.gst_rate}% wasn't a main GST rate on ${day(r.invoice_date)}.`:`Blocked. ${e.gst_rate}% isn't a main GST rate.`,"The main rates changed on 22 September 2025, from 5, 12, 18 and 28% to 5, 18 and 40%."];
+  if(f==="invoice_total_not_found")return["Blocked. No total was found on this invoice.","The tool looks for a line such as Grand Total, Total Amount or Amount Payable."];
+  const old=e.gst_rate!=null&&![0,5,18,40].includes(e.gst_rate);
+  return["The totals agree. This entry can be posted.",old?`${e.gst_rate}% was still a main GST rate on ${day(r.invoice_date)}, so the older invoice is accepted.`:`Both say ${inr(e.total)}${e.gst_rate==null?"":`, and ${e.gst_rate}% is a current GST rate`}.`];
+}
+const TICK="M2 13C5 15 7 18 9 21C13 13 18 6 23 1";
+function mark(m){
+  const g=$("marks");g.replaceChildren();if(!m)return;
+  const p=document.createElementNS("http://www.w3.org/2000/svg","path");p.setAttribute("pathLength","1");p.setAttribute("class",m.kind);
+  if(m.kind==="tick"){p.setAttribute("d",TICK);p.setAttribute("transform",`translate(${m.x} ${m.y})`)}
+  else{const{x,y,w,h}=m,a=w/2,b=h/2,X=x+a,Y=y+b;p.setAttribute("d",`M${X+a*.55} ${Y-b*1.12}C${X-a*.4} ${Y-b*1.45} ${X-a*1.12} ${Y-b*.9} ${X-a*1.06} ${Y+b*.1}C${X-a*1} ${Y+b*1.25} ${X+a*.5} ${Y+b*1.4} ${X+a*1} ${Y+b*.55}C${X+a*1.3} ${Y-b*.3} ${X+a*.7} ${Y-b*1.3} ${X-a*.15} ${Y-b*1.2}`)}
+  g.append(p);g.classList.remove("draw");void g.getBoundingClientRect();g.classList.add("draw");
+}
+function rows(e){
+  const g=e.gst_rate==null?"GST":`GST ${e.gst_rate}%`,r=[["Vendor",e.vendor],["Category",e.category],["Before GST",inr(e.taxable_value)],[g,inr(e.gst_amount)],["Entry total",inr(e.total)]];
+  $("rows").replaceChildren(...r.map(([k,v],i)=>{const t=document.createElement("tr"),h=document.createElement("th"),d=document.createElement("td");h.scope="row";h.textContent=k;d.textContent=v??"Not in the note";if(v==null)d.className="none";if(i===4)t.className="sum";t.append(h,d);return t}));
+}
+function show(r,anim){
+  last=r;const[a,b]=explain(r);$("say").textContent=a;$("why").textContent=b;$("post").disabled=!!r.error;rows(r.entry);
+  if(!pdf){
+    $("sheet").hidden=false;$("read").hidden=true;$("pic").src=`invoices/${cur.id}.svg`;$("pic").alt=cur.alt;
+    const same=$("note").value.trim()===cur.note;mark(same?cur.mark:null);
+    const c=$("h-inv");c.textContent="The PDF being read. ";const l=document.createElement("a");l.href=`invoices/${cur.id}.pdf`;l.textContent="Open it";c.append(l);
+  }else{
+    $("sheet").hidden=true;const q=$("read");q.hidden=false;q.replaceChildren();
+    const t=(r.text||"No text could be read from this file.").replace(/\n{3,}/g,"\n\n").trim(),v=r.entry.invoice_total;
+    let at=-1,len=0;if(v!=null)for(const m of t.matchAll(/(?:grand\s+total|total\s+amount|amount\s+payable|total)\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?/gi)){at=m.index;len=m[0].length}
+    if(at<0)q.textContent=t;else{const k=document.createElement("mark");k.textContent=t.slice(at,at+len);if(r.entry.status!=="reconciled")k.className="bad";q.append(t.slice(0,at),k,t.slice(at+len))}
+    $("h-inv").textContent=`Text read from ${pdf.name}.`;
+  }
+}
+function pick(s){cur=s;pdf=null;$("file").value="";$("note").value=s.note;show(s.result)}
+async function live(){
+  if(!py)return;const n=++run;
+  if(!pdf&&!py.FS.analyzePath(`/tmp/${cur.id}.pdf`).exists)py.FS.writeFile(`/tmp/${cur.id}.pdf`,new Uint8Array(await(await fetch(`invoices/${cur.id}.pdf`)).arrayBuffer()));
+  const f=py.globals.get("check"),r=JSON.parse(f($("note").value,pdf?"/tmp/own.pdf":`/tmp/${cur.id}.pdf`));f.destroy();if(n===run)show(r);
+}
+$("again").addEventListener("click",live);
+$("file").addEventListener("change",async ev=>{const f=ev.target.files[0];if(!f)return;if(f.size>15e6){$("say").textContent="This file is too large.";$("why").textContent="Choose a PDF under 15 MB.";return}
+  py.FS.writeFile("/tmp/own.pdf",new Uint8Array(await f.arrayBuffer()));pdf=f;document.querySelectorAll('input[name="inv"]').forEach(i=>i.checked=false);live()});
+$("post").addEventListener("click",()=>{const s=last.entry.status;
+  if(s==="reconciled"){$("say").textContent="Posted to the ledger.";$("why").textContent=`${last.entry.vendor??"Entry"}, ${inr(last.entry.total)}.`}
+  else{$("say").textContent="Not posted.";$("why").textContent=`The service answers 409: entry must be reconciled before posting (current status: ${s}).`}});
+
+pick(S[0]);
+const ready=$("ready");ready.textContent="Loading Python (about 12 MB), so you can edit the note or use your own PDF.";
+(async()=>{try{
+  await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";s.onload=ok;s.onerror=()=>no(new Error("runtime"));document.head.append(s)});
+  const p=await loadPyodide();
+  const zip=await(await fetch("pdfminer-lite.zip")).arrayBuffer();p.unpackArchive(zip,"zip",{extractDir:"/lib/python3.12/site-packages"});
+  p.FS.mkdirTree("/home/pyodide/app");
+  await Promise.all(["__init__","config","gst","amount_parser","extraction","invoice_parsing","reconciliation"].map(async n=>{const r=await fetch(`app/${n}.py`);if(!r.ok)throw new Error(n);p.FS.writeFile(`/home/pyodide/app/${n}.py`,await r.text())}));
+  // pdfminer imports these for locked PDFs and odd encodings; neither is supported on this page
+  p.runPython(`import sys,types
+def _m(name,**k):
+    m=types.ModuleType(name); m.__dict__.update(k); sys.modules[name]=m
+for n in ("cryptography","cryptography.hazmat","cryptography.hazmat.primitives"): _m(n)
+_m("cryptography.hazmat.backends",default_backend=None)
+_m("cryptography.hazmat.primitives.ciphers",Cipher=None,algorithms=types.SimpleNamespace(),modes=types.SimpleNamespace())
+_m("charset_normalizer",detect=lambda b:{"encoding":"latin-1"})
+sys.path.insert(0,"/home/pyodide")`);
+  p.runPython(await(await fetch("demo.py")).text());
+  py=p;$("again").disabled=false;$("file").disabled=false;ready.textContent="Ready. Edit the note and check again, or use your own PDF.";
+  if(!pdf&&$("note").value===cur.note)live();
+}catch(e){console.error(e);ready.textContent="Python didn't load, so only the four sample invoices work. Reload the page to try again."}})();
+</script>
+</body>
+</html>
